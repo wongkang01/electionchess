@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Election Chess</title>
+<meta name="claude:search" content="Election Chess, a 3D strategy board game that runs in the browser. Two teams of figures, red and blue, take turns to claim squares and regions on a tabletop map until one side holds 270 electoral votes. Play against the computer or against a friend at the same screen. A chess-like turn-based election game.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+<style>
+@font-face { font-family: Slab; src: url(title.ttf); font-display: block }
+* { box-sizing: border-box }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d12; color: #f8f8f8; font: 500 17px/1.5 "Barlow Condensed", "Arial Narrow", system-ui, sans-serif; touch-action: none; color-scheme: dark }
+canvas { display: block; outline: none; position: fixed; inset: 0 }
+#cover { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 24px; text-align: center; background: #0b0d12; transition: opacity .6s }
+#cover.gone { opacity: 0; pointer-events: none }
+h1 { margin: 0; font: 400 clamp(44px, 9vw, 104px)/1 Slab, Rockwell, Georgia, serif; min-height: 1em }
+#race { position: relative; width: min(560px, 82vw); height: 16px; background: #22262e; border-radius: 3px; overflow: hidden }
+#race i { position: absolute; top: 0; bottom: 0; width: 50%; transform: scaleX(var(--p, 0)); transition: transform .2s }
+#race .b { left: 0; background: #2456a8; transform-origin: left } #race .r { right: 0; background: #b9292c; transform-origin: right }
+#race b { position: absolute; left: calc(50% - 1px); width: 2px; top: 0; bottom: 0; background: #f8f8f8 }
+p { margin: 0; color: #d0d4da; font-size: 19px; max-width: 34em; font-variant-numeric: tabular-nums }
+#small { display: none; font-size: 16px; color: #a9afb8 }
+@media (pointer: coarse) and (max-width: 950px) { #small { display: block } }
+@media (prefers-reduced-motion: reduce) { #cover, #race i { transition: none } }
+</style>
+<meta name="description" content="A 3D board game for one or two players. Claim regions, trade tricks, hold 270 electoral votes to win.">
+<meta property="og:title" content="Election Chess">
+<meta property="og:description" content="A 3D board game for one or two players. Claim regions, trade tricks, hold 270 electoral votes to win.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://wongkang01.github.io/electionchess/">
+<meta property="og:image" content="https://wongkang01.github.io/electionchess/preview.jpg">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<canvas id="canvas">Your browser can't show this game.</canvas>
+<div id="cover">
+	<h1>Election Chess</h1>
+	<div id="race" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i class="b"></i><i class="r"></i><b></b></div>
+	<p id="note" role="status">Loading</p>
+	<p id="small">Made for a computer screen. On a phone, turn it sideways; the text will be small.</p>
+</div>
+<script src="index.js"></script>
+<script>
+{
+	const config = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":29597204,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const cover = document.getElementById('cover'), race = document.getElementById('race'), note = document.getElementById('note');
+	const total = Object.values(config.fileSizes).reduce((a, b) => a + b, 0), mb = n => Math.round(n / 1048576);
+	const stop = text => { note.textContent = text; race.hidden = true; document.body.append(cover); cover.classList.remove('gone'); };
+	const fill = p => { race.style.setProperty('--p', p); race.setAttribute('aria-valuenow', Math.round(p * 100)); };
+	window.gameReady = () => { cover.classList.add('gone'); setTimeout(() => cover.remove(), 700); };
+	document.getElementById('canvas').addEventListener('webglcontextlost', () => stop('The browser took the graphics away from this page. Reload to play on.'));
+
+	// Builds every shader the game will use, all at once and beside the download. The game asks for them one at a time and would wait for each;
+	// after this the browser has them ready. warm.json is recorded from the running game by tools/web_warm.sh.
+	const warm = async tick => {
+		const g = document.createElement('canvas').getContext('webgl2', { antialias: false, alpha: false }), side = g?.getExtension('KHR_parallel_shader_compile'); if (!side) return;
+		const { extensions, lines, sources, programs } = await (await fetch('warm.json')).json();
+		for (const e of extensions) g.getExtension(e);      // the very ones the game turns on: the browser only recognises a shader that was built under the same set
+		const text = sources.map(s => { let t = ''; for (let i = 0; i < s.length; i += 2) t += lines.slice(s[i], s[i] + s[i + 1]).join('\n') + (i + 2 < s.length ? '\n' : ''); return t; });
+		const shaders = new Map(), shader = (i, kind) => { let h = shaders.get(i); if (!h) { h = g.createShader(kind); g.shaderSource(h, text[i]); g.compileShader(h); shaders.set(i, h); } return h; };
+		let open = [];
+		for (const [v, f, names] of programs) {
+			const p = g.createProgram(); g.attachShader(p, shader(v, g.VERTEX_SHADER)); g.attachShader(p, shader(f, g.FRAGMENT_SHADER));
+			for (const [at, name] of names) g.bindAttribLocation(p, at, name);
+			g.linkProgram(p); open.push(p); if (open.length % 8 === 0) await new Promise(r => setTimeout(r));
+		}
+		while ((open = open.filter(p => !g.getProgramParameter(p, side.COMPLETION_STATUS_KHR))).length) { tick(1 - open.length / programs.length); await new Promise(r => setTimeout(r, 60)); }
+		g.getExtension('WEBGL_lose_context')?.loseContext();
+	};
+	const start = async () => {
+		const missing = Engine.getMissingFeatures({ threads: false });
+		if (missing.length) return stop('This browser is missing something the game needs: ' + missing.join(', '));
+		let got = 0, built = 0, last = 0;
+		const show = () => {
+			fill(Math.max(last, last = got * .6 + built * .35));
+			note.textContent = got < 1 ? `Loading, ${mb(got * total)} of ${mb(total)} MB` : 'Setting the table. The first visit takes the longest.';
+		};
+		const engine = new Engine({ ...config, onProgress: (n, all) => { if (all) { got = Math.min(1, n / total); show(); } } }), pack = config.mainPack || `${config.executable}.pck`;
+		show();
+		await Promise.all([engine.init(config.executable), engine.preloadFile(pack, pack), warm(p => { built = p; show(); }).catch(e => console.warn('Shaders were not prepared:', e))]);
+		got = built = 1; show(); await new Promise(r => setTimeout(r, 250));       // lets the bar be drawn; the page stands still while the game starts
+		await engine.start({ args: ['--main-pack', pack, ...(config.args || []), ...(window.gameArgs || [])] });
+	};
+	start().catch(e => { console.error(e); stop('The game could not start: ' + (e.message || e)); });
+}
+</script>
+</body>
+</html>
+
